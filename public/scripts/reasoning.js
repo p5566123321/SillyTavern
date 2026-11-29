@@ -479,7 +479,7 @@ export class ReasoningHandler {
      */
     #autoParseReasoningFromMessage(messageId, mesChanged, promptReasoning) {
         if (!power_user.reasoning.auto_parse)
-            return;
+            return mesChanged;
         if (!power_user.reasoning.prefix || !power_user.reasoning.suffix)
             return mesChanged;
 
