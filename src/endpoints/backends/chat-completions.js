@@ -69,7 +69,7 @@ import {
 import { getVertexAIAuth, getProjectIdFromServiceAccount } from '../google.js';
 import { getCookieSecret } from '../../users.js';
 import { fetchGoogleModels, GoogleModelsHttpError } from './google-models.js';
-import { attachGenerationLogger } from '../../generation-log.js';
+import { attachGenerationLogger, logGenerationFailure } from '../../generation-log.js';
 
 const API_OPENAI = 'https://api.openai.com/v1';
 const API_CLAUDE = 'https://api.anthropic.com/v1';
@@ -2241,6 +2241,15 @@ router.post('/bias', async function (request, response) {
 });
 
 router.post('/generate', async function (request, response) {
+    /** @type {number|undefined} */
+    let requestStartedAt;
+    const getLogMeta = () => ({
+        directory: request.user?.directories?.root,
+        source: request.body?.chat_completion_source,
+        model: request.body?.model,
+        maxTokens: request.body?.max_tokens,
+        providers: request.body?.provider,
+    });
     try {
         if (!request.body) return response.status(400).send({ error: true });
 
@@ -2687,6 +2696,7 @@ router.post('/generate', async function (request, response) {
 
         console.debug('Chat Completion request:', requestBody);
 
+        requestStartedAt = Date.now();
         const fetchResponse = await fetch(endpointUrl, config);
 
         if (request.body.stream) {
@@ -2713,6 +2723,7 @@ router.post('/generate', async function (request, response) {
             const message = fetchResponse.statusText || 'Unknown error occurred';
             const quota_error = fetchResponse.status === 429 && errorData?.error?.type === 'insufficient_quota';
             console.error('Chat completion request error: ', message, responseText);
+            await logGenerationFailure(getLogMeta(), { status: fetchResponse.status, body: responseText || message, startedAt: requestStartedAt });
 
             if (!response.headersSent) {
                 response.send({ error: { message }, quota_error: quota_error });
@@ -2727,6 +2738,7 @@ router.post('/generate', async function (request, response) {
         const message = error.code === 'ECONNREFUSED'
             ? `Connection refused: ${error.message}`
             : error.message || 'Unknown error occurred';
+        await logGenerationFailure(getLogMeta(), { body: message, startedAt: requestStartedAt });
 
         if (!response.headersSent) {
             response.status(502).send({ error: { message, ...error } });

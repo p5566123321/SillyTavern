@@ -6,6 +6,71 @@ import { StringDecoder } from 'node:string_decoder';
 const LOG_FILE_NAME = 'generations.jsonl';
 const MAX_LOG_SIZE_BYTES = 5 * 1024 * 1024;
 const TAIL_LENGTH = 80;
+const MAX_ERROR_LENGTH = 4000;
+
+/**
+ * Appends one entry to the generation log, rotating the file when it grows too large.
+ * @param {string} directory User root directory
+ * @param {object} entry Log entry
+ */
+async function appendEntry(directory, entry) {
+    try {
+        const logDir = path.join(directory, 'logs');
+        const logFile = path.join(logDir, LOG_FILE_NAME);
+        await fs.promises.mkdir(logDir, { recursive: true });
+        const stat = await fs.promises.stat(logFile).catch(() => null);
+        if (stat && stat.size > MAX_LOG_SIZE_BYTES) {
+            await fs.promises.rename(logFile, `${logFile}.old`);
+        }
+        await fs.promises.appendFile(logFile, JSON.stringify(entry) + '\n', 'utf8');
+    } catch (error) {
+        console.warn('Failed to write generation log:', error);
+    }
+}
+
+/**
+ * Logs a generation that failed before any content was streamed: an HTTP error from upstream
+ * (such as OpenRouter's "No endpoints found") or a request that never got a response.
+ * @param {object} meta Request metadata
+ * @param {string} meta.directory User root directory
+ * @param {string} meta.source Chat Completion source
+ * @param {string} meta.model Requested model
+ * @param {number} [meta.maxTokens] Requested max tokens
+ * @param {string[]} [meta.providers] Requested provider order (OpenRouter)
+ * @param {object} failure Failure details
+ * @param {number} [failure.status] Upstream HTTP status, if a response arrived
+ * @param {string} [failure.body] Upstream error body or error message
+ * @param {number} [failure.startedAt] When the request started (ms)
+ * @returns {Promise<void>}
+ */
+export async function logGenerationFailure({ directory, source, model, maxTokens, providers }, { status, body, startedAt }) {
+    if (!directory) {
+        return;
+    }
+    let error = String(body ?? '');
+    try {
+        const parsed = JSON.parse(error);
+        const message = parsed?.error?.message ?? parsed?.message;
+        if (message) {
+            error = String(message);
+        }
+    } catch {
+        // Not JSON: keep the raw text.
+    }
+    const now = Date.now();
+    await appendEntry(directory, {
+        time: new Date(startedAt ?? now).toISOString(),
+        // http_error: upstream answered with an error status; request_error: no response (connection refused, timeout, abort)
+        outcome: status ? 'http_error' : 'request_error',
+        duration_ms: startedAt ? now - startedAt : undefined,
+        source,
+        requested_model: model,
+        requested_providers: providers?.length ? providers : undefined,
+        http_status: status,
+        max_tokens: maxTokens,
+        error: error.slice(0, MAX_ERROR_LENGTH) || 'Unknown error',
+    });
+}
 
 /**
  * Taps a streamed (SSE) Chat Completion response and appends a one-line JSON summary of the
@@ -23,7 +88,22 @@ const TAIL_LENGTH = 80;
  */
 export function attachGenerationLogger(fetchResponse, { directory, source, model, maxTokens, providers }) {
     const body = fetchResponse?.body;
-    if (!fetchResponse?.ok || !(body instanceof Readable) || !directory) {
+    if (!directory) {
+        return;
+    }
+    if (fetchResponse && !fetchResponse.ok) {
+        // Read a copy of the error body: the original is still forwarded to the client.
+        const startedAt = Date.now();
+        fetchResponse.clone().text()
+            .catch(() => '')
+            .then(text => logGenerationFailure({ directory, source, model, maxTokens, providers }, {
+                status: fetchResponse.status,
+                body: text || fetchResponse.statusText,
+                startedAt,
+            }));
+        return;
+    }
+    if (!(body instanceof Readable)) {
         return;
     }
 
@@ -125,18 +205,7 @@ export function attachGenerationLogger(fetchResponse, { directory, source, model
             error: state.error ?? undefined,
         };
 
-        try {
-            const logDir = path.join(directory, 'logs');
-            const logFile = path.join(logDir, LOG_FILE_NAME);
-            await fs.promises.mkdir(logDir, { recursive: true });
-            const stat = await fs.promises.stat(logFile).catch(() => null);
-            if (stat && stat.size > MAX_LOG_SIZE_BYTES) {
-                await fs.promises.rename(logFile, `${logFile}.old`);
-            }
-            await fs.promises.appendFile(logFile, JSON.stringify(entry) + '\n', 'utf8');
-        } catch (error) {
-            console.warn('Failed to write generation log:', error);
-        }
+        await appendEntry(directory, entry);
     };
 
     body.on('data', (/** @type {Buffer} */ chunk) => {
