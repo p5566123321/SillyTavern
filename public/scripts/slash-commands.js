@@ -56,6 +56,7 @@ import {
     setExtensionPrompt,
     showMoreMessages,
     swipe,
+    swipeState,
     stopGeneration,
     substituteParams,
     system_avatar,
@@ -99,7 +100,7 @@ import { SlashCommandScope } from './slash-commands/SlashCommandScope.js';
 import { t } from './i18n.js';
 import { kai_settings } from './kai-settings.js';
 import { instruct_presets, selectContextPreset, selectInstructPreset } from './instruct-mode.js';
-import { debounce_timeout, SWIPE_DIRECTION, SWIPE_SOURCE } from './constants.js';
+import { debounce_timeout, SWIPE_DIRECTION, SWIPE_SOURCE, SWIPE_STATE } from './constants.js';
 export {
     executeSlashCommands, executeSlashCommandsWithOptions, getSlashCommandsHelp, registerSlashCommand,
 };
@@ -5678,7 +5679,8 @@ async function swipeChatCallback(args) {
 
     const outerPromise = new Promise((outerResolve) => setTimeout(async () => {
         try {
-            await waitUntilCondition(() => !is_send_press && !is_group_generating, 10000, 100);
+            // Also wait for the previous swipe to finish: its cleanup would revert the swipe_id of a new one.
+            await waitUntilCondition(() => !is_send_press && !is_group_generating && swipeState === SWIPE_STATE.NONE, 10000, 100);
         } catch {
             console.warn('Timeout waiting for generation unlock');
             toastr.warning(t`Cannot run /swipe command while the reply is being generated.`);
