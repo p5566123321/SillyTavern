@@ -6462,3 +6462,13 @@ body:not(.movingUI) .drawer-content.maximized {
         border-width: 2px;
     }
 }
+
+#select_chat_popup.bulk_mode .select_chat_block_wrapper {
+    align-items: center;
+    gap: 8px;
+}
+
+#select_chat_popup .select_chat_checkbox {
+    flex: 0 0 auto;
+    margin-left: 6px;
+}

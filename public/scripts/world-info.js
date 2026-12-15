@@ -4396,6 +4396,113 @@ export async function deleteWorldInfo(worldInfoName) {
     return true;
 }
 
+/**
+ * Syncs the client state after the server already removed lorebook files (e.g. chat-bound books deleted with their chat).
+ * @param {string[]} names Deleted lorebook names
+ */
+export async function forgetDeletedWorldInfo(names) {
+    if (!Array.isArray(names) || !names.length) return;
+    for (const name of names) {
+        worldInfoCache.delete(name);
+        const i = selected_world_info.indexOf(name);
+        if (i !== -1) selected_world_info.splice(i, 1);
+        if (chat_metadata[METADATA_KEY] === name) delete chat_metadata[METADATA_KEY];
+    }
+    $('.chat_lorebook_button').toggleClass('world_set', !!chat_metadata[METADATA_KEY]);
+    saveSettingsDebounced();
+    await updateWorldInfoList();
+    $('#world_editor_select').trigger('change');
+}
+
+/**
+ * Opens a popup to pick several lorebooks and delete them at once.
+ */
+export async function showBulkDeleteWorldInfo() {
+    if (!world_names?.length) {
+        toastr.info(t`No lorebooks to delete.`);
+        return;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<h3>${escapeHtml(t`Delete multiple lorebooks`)}</h3>
+        <div class="flex-container alignitemscenter marginBot5">
+            <input type="search" class="text_pole flex1 wi_bulk_filter" placeholder="${escapeHtml(t`Search...`)}">
+            <div class="menu_button wi_bulk_all">${escapeHtml(t`Select all shown`)}</div>
+            <div class="menu_button wi_bulk_none">${escapeHtml(t`Clear`)}</div>
+        </div>
+        <div class="wi_bulk_list" style="max-height:50vh;overflow-y:auto;text-align:left;"></div>
+        <small class="wi_bulk_count"></small>`;
+    const list = wrap.querySelector('.wi_bulk_list');
+    const count = wrap.querySelector('.wi_bulk_count');
+    for (const name of world_names.slice().sort((a, b) => a.localeCompare(b))) {
+        const label = document.createElement('label');
+        label.className = 'checkbox_label wi_bulk_item';
+        label.dataset.name = name;
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.value = name;
+        const span = document.createElement('span');
+        span.textContent = name;
+        label.append(box, span);
+        list.append(label);
+    }
+    const checked = () => [...list.querySelectorAll('input:checked')].map(x => x.value);
+    const refresh = () => { count.textContent = t`Selected: ${checked().length}`; };
+    list.addEventListener('change', refresh);
+    wrap.querySelector('.wi_bulk_filter').addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        list.querySelectorAll('.wi_bulk_item').forEach(el => {
+            el.style.display = !q || el.dataset.name.toLowerCase().includes(q) ? '' : 'none';
+        });
+    });
+    wrap.querySelector('.wi_bulk_all').addEventListener('click', () => {
+        list.querySelectorAll('.wi_bulk_item').forEach(el => {
+            if (el.style.display !== 'none') el.querySelector('input').checked = true;
+        });
+        refresh();
+    });
+    wrap.querySelector('.wi_bulk_none').addEventListener('click', () => {
+        list.querySelectorAll('input').forEach(x => x.checked = false);
+        refresh();
+    });
+    refresh();
+
+    let picked = [];
+    const popup = new Popup(wrap, POPUP_TYPE.CONFIRM, '', {
+        okButton: t`Delete selected`,
+        cancelButton: t`Cancel`,
+        wide: true,
+        allowVerticalScrolling: true,
+        onClosing: (p) => {
+            if (p.result === POPUP_RESULT.AFFIRMATIVE) picked = checked();
+            return true;
+        },
+    });
+    const result = await popup.show();
+    if (result !== POPUP_RESULT.AFFIRMATIVE || !picked.length) return;
+
+    const confirmed = await Popup.show.confirm(t`Delete ${picked.length} lorebook(s)?`, t`This action is irreversible!`);
+    if (!confirmed) return;
+
+    if (world_info.charLore) {
+        const gone = new Set(picked);
+        world_info.charLore = world_info.charLore.filter(charLore => {
+            if (!Array.isArray(charLore.extraBooks)) return true;
+            charLore.extraBooks = charLore.extraBooks.filter(e => !gone.has(e));
+            return charLore.extraBooks.length > 0;
+        });
+        saveSettingsDebounced();
+    }
+
+    let ok = 0;
+    const failed = [];
+    for (const name of picked) {
+        (await deleteWorldInfo(name) ? ok++ : failed.push(name));
+    }
+    if (ok) toastr.success(t`Deleted ${ok} lorebook(s).`);
+    if (failed.length) toastr.error(t`Failed to delete: ${failed.join(', ')}`);
+}
+
 export function getFreeWorldEntryUid(data) {
     if (!data || !('entries' in data)) {
         return null;
@@ -6204,6 +6311,8 @@ export function initWorldInfo() {
         // Will allow to select the same file twice in a row
         e.target.value = '';
     });
+
+    $('#world_popup_delete_many').on('click', showBulkDeleteWorldInfo);
 
     $('#world_create_button').on('click', async () => {
         const tempName = getFreeWorldName();

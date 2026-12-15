@@ -651,7 +651,83 @@ router.post('/rename', validateAvatarUrlMiddleware, async function (request, res
     }
 });
 
-router.post('/delete', validateAvatarUrlMiddleware, function (request, response) {
+const CHAT_BOOK_PREFIX = 'Chat Book ';
+
+/**
+ * Reads the chat-bound lorebook name from a chat file's metadata header.
+ * @param {string} filePath Chat file path
+ * @returns {Promise<string|null>} Lorebook name, or null
+ */
+async function readChatBookName(filePath) {
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        const line = await readFirstLine(filePath);
+        const name = tryParse(String(line ?? '').replace(/^\uFEFF/, ''))?.chat_metadata?.world_info;
+        return typeof name === 'string' && name ? name : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Checks whether any chat file other than the excluded ones still binds the given lorebook.
+ * @param {import('../users.js').UserDirectoryList} directories User directories
+ * @param {string} bookName Lorebook name
+ * @param {Set<string>} excluded Chat file paths to ignore (being deleted)
+ * @returns {Promise<boolean>} True if still referenced
+ */
+async function isChatBookReferenced(directories, bookName, excluded) {
+    for (const root of [directories.chats, directories.groupChats]) {
+        if (!root || !fs.existsSync(root)) continue;
+        const files = [];
+        for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+            if (entry.isDirectory()) {
+                for (const f of fs.readdirSync(path.join(root, entry.name))) {
+                    if (f.endsWith('.jsonl')) files.push(path.join(root, entry.name, f));
+                }
+            } else if (entry.name.endsWith('.jsonl')) {
+                files.push(path.join(root, entry.name));
+            }
+        }
+        for (const file of files) {
+            if (excluded.has(path.resolve(file))) continue;
+            if (await readChatBookName(file) === bookName) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Deletes the auto-created chat-bound lorebooks ("Chat Book …") of the given chat files
+ * if no remaining chat uses them. Call before the chat files are removed.
+ * @param {import('../users.js').UserDirectoryList} directories User directories
+ * @param {string[]} chatFilePaths Chat files about to be deleted
+ * @returns {Promise<string[]>} Names of deleted lorebooks
+ */
+async function collectChatBooksToDelete(directories, chatFilePaths) {
+    const excluded = new Set(chatFilePaths.map(p => path.resolve(p)));
+    const names = new Set();
+    for (const file of chatFilePaths) {
+        const name = await readChatBookName(file);
+        if (name?.startsWith(CHAT_BOOK_PREFIX)) names.add(name);
+    }
+    const result = [];
+    for (const name of names) {
+        if (!await isChatBookReferenced(directories, name, excluded)) result.push(name);
+    }
+    return result;
+}
+
+function deleteWorldFiles(directories, names) {
+    const deleted = [];
+    for (const name of names) {
+        const file = path.join(directories.worlds, sanitize(`${name}.json`));
+        if (isPathUnderParent(directories.worlds, file) && tryDeleteFile(file)) deleted.push(name);
+    }
+    return deleted;
+}
+
+router.post('/delete', validateAvatarUrlMiddleware, async function (request, response) {
     try {
         if (!path.extname(request.body.chatfile)) {
             request.body.chatfile += '.jsonl';
@@ -663,9 +739,13 @@ router.post('/delete', validateAvatarUrlMiddleware, function (request, response)
         if (!isPathUnderParent(request.user.directories.chats, chatFilePath)) {
             return response.sendStatus(400);
         }
+        const bookNames = request.body.delete_chat_book === false
+            ? []
+            : await collectChatBooksToDelete(request.user.directories, [chatFilePath]);
         //Return success if the file was deleted.
         if (tryDeleteFile(chatFilePath)) {
-            return response.send({ ok: true });
+            const deletedBooks = deleteWorldFiles(request.user.directories, bookNames);
+            return response.send({ ok: true, deletedBooks });
         } else {
             console.error('The chat file was not deleted.');
             return response.sendStatus(400);
@@ -897,7 +977,38 @@ router.post('/group/info', async (request, response) => {
     }
 });
 
-router.post('/group/delete', (request, response) => {
+router.post('/delete-many', validateAvatarUrlMiddleware, async function (request, response) {
+    try {
+        const files = request.body.chatfiles;
+        if (!Array.isArray(files) || !files.length) {
+            return response.sendStatus(400);
+        }
+        const dirName = String(request.body.avatar_url).replace('.png', '');
+        const paths = [];
+        for (const f of files) {
+            let name = String(f);
+            if (!path.extname(name)) name += '.jsonl';
+            const p = path.join(request.user.directories.chats, dirName, sanitize(name));
+            if (!isPathUnderParent(request.user.directories.chats, p)) return response.sendStatus(400);
+            paths.push(p);
+        }
+        const bookNames = request.body.delete_chat_book === false
+            ? []
+            : await collectChatBooksToDelete(request.user.directories, paths);
+        const deleted = [];
+        const failed = [];
+        for (let i = 0; i < paths.length; i++) {
+            (tryDeleteFile(paths[i]) ? deleted : failed).push(String(files[i]));
+        }
+        const deletedBooks = deleteWorldFiles(request.user.directories, bookNames);
+        return response.send({ ok: failed.length === 0, deleted, failed, deletedBooks });
+    } catch (error) {
+        console.error(error);
+        return response.sendStatus(500);
+    }
+});
+
+router.post('/group/delete', async (request, response) => {
     try {
         if (!request.body || !request.body.id) {
             return response.sendStatus(400);
@@ -905,10 +1016,14 @@ router.post('/group/delete', (request, response) => {
 
         const id = request.body.id;
         const chatFilePath = path.join(request.user.directories.groupChats, sanitize(`${id}.jsonl`));
+        const bookNames = request.body.delete_chat_book === false
+            ? []
+            : await collectChatBooksToDelete(request.user.directories, [chatFilePath]);
 
         //Return success if the file was deleted.
         if (tryDeleteFile(chatFilePath)) {
-            return response.send({ ok: true });
+            const deletedBooks = deleteWorldFiles(request.user.directories, bookNames);
+            return response.send({ ok: true, deletedBooks });
         } else {
             console.error('The group chat file was not deleted.');
             return response.sendStatus(400);

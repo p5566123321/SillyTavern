@@ -49,6 +49,7 @@ import {
     initWorldInfo,
     charUpdatePrimaryWorld,
     charSetAuxWorlds,
+    forgetDeletedWorldInfo,
 } from './scripts/world-info.js';
 
 import {
@@ -1345,12 +1346,14 @@ async function delChat(chatfile) {
         }),
     });
     if (response.ok === true) {
+        const deletedBooks = (await response.json().catch(() => null))?.deletedBooks;
         // choose another chat if current was deleted
         const name = chatfile.replace('.jsonl', '');
         if (name === characters[this_chid].chat) {
             chat_metadata = {};
             await replaceCurrentChat();
         }
+        await forgetDeletedWorldInfo(deletedBooks);
         await eventSource.emit(event_types.CHAT_DELETED, name);
     }
 }
@@ -1385,6 +1388,7 @@ export async function deleteCharacterChatByName(characterId, fileName) {
         console.error('Failed to delete chat for character.');
         return;
     }
+    await forgetDeletedWorldInfo((await response.json().catch(() => null))?.deletedBooks);
 
     if (fileName === character.chat) {
         const chatsResponse = await fetch('/api/characters/chats', {
@@ -8690,6 +8694,7 @@ async function displayChats(searchQuery, currentChat, displayName, avatarImg, se
                 flashHighlight(template, debounce_timeout.extended);
             }
         }
+        $('#select_chat_div .select_chat_checkbox').toggle($('#select_chat_popup').hasClass('bulk_mode'));
     } catch (error) {
         console.error('Error loading chats:', error);
         toastr.error('Could not load chat data. Try reloading the page.');
@@ -11397,6 +11402,96 @@ jQuery(async function () {
             }, 2000);
         }
     }
+
+    // ───── Bulk delete in the past chats popup ─────
+    const setBulkMode = (on) => {
+        $('#select_chat_popup').toggleClass('bulk_mode', on);
+        $('#select_chat_bulk_all, #select_chat_bulk_delete').toggle(on);
+        $('#select_chat_div .select_chat_checkbox').toggle(on).prop('checked', false);
+        updateBulkDeleteLabel();
+    };
+    const updateBulkDeleteLabel = () => {
+        const n = $('#select_chat_div .select_chat_checkbox:checked').length;
+        $('#select_chat_bulk_delete span').text(n ? t`Delete selected` + ` (${n})` : t`Delete selected`);
+    };
+    // In bulk mode a click on a chat row toggles its checkbox instead of opening the chat.
+    document.getElementById('select_chat_div')?.addEventListener('click', (e) => {
+        if (!$('#select_chat_popup').hasClass('bulk_mode')) return;
+        const wrapper = e.target.closest?.('.select_chat_block_wrapper');
+        if (!wrapper) return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (!e.target.classList.contains('select_chat_checkbox')) {
+            const box = wrapper.querySelector('.select_chat_checkbox');
+            box.checked = !box.checked;
+        }
+        updateBulkDeleteLabel();
+    }, true);
+    $(document).on('click', '#select_chat_bulk_toggle', function () {
+        setBulkMode(!$('#select_chat_popup').hasClass('bulk_mode'));
+    });
+    $(document).on('click', '#select_chat_bulk_all', function () {
+        const boxes = $('#select_chat_div .select_chat_checkbox');
+        const all = boxes.length === boxes.filter(':checked').length;
+        boxes.prop('checked', !all);
+        updateBulkDeleteLabel();
+    });
+    $(document).on('click', '#select_chat_bulk_delete', async function () {
+        const files = $('#select_chat_div .select_chat_checkbox:checked').map(function () {
+            return $(this).closest('.select_chat_block_wrapper').find('.select_chat_block_filename').text();
+        }).get();
+        if (!files.length) {
+            toastr.info(t`Select at least one chat.`);
+            return;
+        }
+        const result = await callGenericPopup(
+            '<h3>' + t`Delete ${files.length} chat file(s)?` + '</h3><p>' + t`Their chat-bound lorebooks ("Chat Book …") are deleted too, unless another chat still uses them.` + '</p>',
+            POPUP_TYPE.CONFIRM,
+        );
+        if (result !== POPUP_RESULT.AFFIRMATIVE) return;
+
+        $('#select_chat_cross').trigger('click');
+        const loaderHandle = loader.show({
+            slug: 'chat-delete',
+            title: t`Delete Chat`,
+            message: t`Deleting chat…`,
+            toastMode: loader.ToastMode.STATIC,
+        });
+        try {
+            if (selected_group) {
+                const current = files.includes(getCurrentChatId());
+                for (const f of files.filter(x => x !== getCurrentChatId())) {
+                    await deleteGroupChat(selected_group, f, { jumpToNewChat: false });
+                }
+                if (current) await deleteGroupChat(selected_group, getCurrentChatId());
+            } else {
+                const response = await fetch('/api/chats/delete-many', {
+                    method: 'POST',
+                    headers: getRequestHeaders(),
+                    body: JSON.stringify({ chatfiles: files.map(f => `${f}.jsonl`), avatar_url: characters[this_chid].avatar }),
+                });
+                if (!response.ok) throw new Error('Bulk delete failed');
+                const data = await response.json();
+                if (data.failed?.length) toastr.error(t`Failed to delete: ${data.failed.join(', ')}`);
+                if (files.includes(characters[this_chid].chat)) {
+                    chat_metadata = {};
+                    await replaceCurrentChat();
+                }
+                await forgetDeletedWorldInfo(data.deletedBooks);
+                for (const f of data.deleted ?? []) await eventSource.emit(event_types.CHAT_DELETED, f.replace(/\.jsonl$/, ''));
+                if (data.deletedBooks?.length) toastr.success(t`Also deleted ${data.deletedBooks.length} chat-bound lorebook(s).`);
+            }
+        } catch (error) {
+            console.error(error);
+            toastr.error(String(error?.message ?? error));
+        } finally {
+            setTimeout(async function () {
+                $('#option_select_chat').trigger('click');
+                $('#options').hide();
+                await loaderHandle.hide();
+            }, 1000);
+        }
+    });
 
     $(document).on('click', '.PastChat_cross', async function (e, { fromSlashCommand = false } = {}) {
         e.stopPropagation();

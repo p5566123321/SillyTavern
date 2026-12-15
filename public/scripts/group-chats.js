@@ -83,6 +83,7 @@ import {
 import { printTagList, createTagMapFromList, applyTagsOnCharacterSelect, tag_map, applyTagsOnGroupSelect, printTagFilters, tag_filter_type } from './tags.js';
 import { FILTER_TYPES, FilterHelper } from './filters.js';
 import { isExternalMediaAllowed } from './chats.js';
+import { forgetDeletedWorldInfo } from './world-info.js';
 import { POPUP_TYPE, Popup, callGenericPopup } from './popup.js';
 import { t } from './i18n.js';
 import { accountStorage } from './util/AccountStorage.js';
@@ -2297,6 +2298,11 @@ export async function deleteGroupChat(groupId, chatId, { jumpToNewChat = true } 
     });
 
     if (response.ok) {
+        try {
+            const data = await response.json();
+            await forgetDeletedWorldInfo(data?.deletedBooks);
+        } catch { /* body is optional */ }
+
         if (jumpToNewChat) {
             if (group.chats.length) {
                 await openGroupChat(groupId, group.chats[group.chats.length - 1]);

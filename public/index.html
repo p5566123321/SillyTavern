@@ -4841,6 +4841,7 @@
                             <div id="world_popup_name_button" class="menu_button fa-pencil fa-solid" title="Rename World Info" data-i18n="[title]Rename World Info"></div>
                             <div id="world_duplicate" class="menu_button fa-solid fa-paste" title="Duplicate World Info" data-i18n="[title]Duplicate World Info"></div>
                             <div id="world_popup_delete" class="menu_button fa-solid fa-trash-can redWarningBG" title="Delete World Info" data-i18n="[title]Delete World Info"></div>
+                            <div id="world_popup_delete_many" class="menu_button fa-solid fa-list-check redWarningBG" title="Delete multiple World Info" data-i18n="[title]Delete multiple World Info"></div>
                         </div>
                         <div class="flex-container alignitemscenter">
                             <div id="world_popup_new" class="menu_button fa-solid fa-plus" title="New Entry" data-i18n="[title]New Entry"></div>
@@ -6692,6 +6693,18 @@
                         <i class="fa-solid fa-file-import"></i>
                         <span data-i18n="Import Chat">Import Chat</span>
                     </div>
+                    <div id="select_chat_bulk_toggle" class="menu_button menu_button_icon" title="Select multiple chats to delete">
+                        <i class="fa-solid fa-list-check"></i>
+                        <span data-i18n="Select">Select</span>
+                    </div>
+                    <div id="select_chat_bulk_all" class="menu_button menu_button_icon" style="display:none;">
+                        <i class="fa-solid fa-check-double"></i>
+                        <span data-i18n="All">All</span>
+                    </div>
+                    <div id="select_chat_bulk_delete" class="menu_button menu_button_icon redWarningBG" style="display:none;">
+                        <i class="fa-solid fa-skull"></i>
+                        <span data-i18n="Delete selected">Delete selected</span>
+                    </div>
                     <input type="search" id="select_chat_search" class="text_pole flex1" data-i18n="[placeholder]Search..." placeholder="Search..." autocomplete="off">
                     <div id="select_chat_cross" class="opacity50p hoverglow fa-solid fa-circle-xmark fontsize120p" alt="Close Past Chat Popup"></div>
                 </div>
@@ -6776,6 +6789,7 @@
         </div>
         <div id="past_chat_template" class="template_element">
             <div class="select_chat_block_wrapper flex-container">
+                <input type="checkbox" class="select_chat_checkbox" style="display:none;" />
                 <div class="select_chat_block  wide100p flex-container" file_name="">
                     <div id="select_chat_name_wrapper" class="flex-container alignitemscenter justifySpaceBetween wide100p">
                         <div class="flex-container alignItemsCenter">
