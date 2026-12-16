@@ -56,17 +56,19 @@ router.get('/health', async (_request, response) => {
 router.get('/clip/:id', async (request, response) => {
     const id = String(request.params.id ?? '');
     if (!ID_RE.test(id)) return response.sendStatus(400);
-    const file = path.join(clipDir(request), `${id}.wav`);
+    // dataRoot 可能是相對路徑（預設 ./data），sendFile 要給絕對的 root
+    const dir = path.resolve(clipDir(request));
+    const name = `${id}.wav`;
+    const file = path.join(dir, name);
     try {
-        await fs.promises.access(file);
+        const { mtime } = await fs.promises.stat(file);
+        // 讓 trimCache 看得到最近有人聽
+        fs.promises.utimes(file, new Date(), mtime).catch(() => { });
     } catch {
         return response.sendStatus(404);
     }
-    // 讓 trimCache 看得到最近有人聽
-    const now = new Date();
-    fs.promises.utimes(file, now, (await fs.promises.stat(file)).mtime).catch(() => { });
     response.setHeader('X-Clip-Id', id);
-    return response.type('audio/wav').sendFile(file);
+    return response.type('audio/wav').sendFile(name, { root: dir, dotfiles: 'allow' });
 });
 
 router.post('/synthesize', async (request, response) => {
