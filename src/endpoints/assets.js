@@ -12,6 +12,8 @@ import { clientRelativePath, isValidUrl } from '../util.js';
 import { getHostFromUrl, isHostWhitelisted } from './content-manager.js';
 
 const VALID_CATEGORIES = ['bgm', 'ambient', 'blip', 'live2d', 'vrm', 'character', 'temp'];
+const UPLOAD_CATEGORIES = ['bgm', 'ambient'];
+const AUDIO_EXTENSIONS = ['.mp3', '.ogg', '.wav', '.m4a', '.aac', '.flac', '.opus', '.webm'];
 
 /**
  * Validates the input filename for the asset.
@@ -177,6 +179,42 @@ router.post('/get', async (request, response) => {
         console.error(err);
     }
     return response.send(output);
+});
+
+/**
+ * HTTP POST handler function to upload an audio asset (multipart, field 'avatar').
+ * Unlike /download, non-ASCII filenames are kept. Existing files are not overwritten.
+ *
+ * @param {Object} request - HTTP Request object, expects a file and a category ('bgm' or 'ambient')
+ * @param {Object} response - HTTP Response object will contain the stored filename.
+ *
+ * @returns {void}
+ */
+router.post('/upload', (request, response) => {
+    if (!request.file) return response.sendStatus(400);
+    const tempPath = path.join(request.file.destination, request.file.filename);
+
+    try {
+        const category = UPLOAD_CATEGORIES.find(c => c === request.body?.category);
+        if (!category) return response.status(400).send('Unsupported asset category.');
+
+        const filename = sanitize(request.file.originalname);
+        if (!filename || filename.startsWith('.') || !AUDIO_EXTENSIONS.includes(path.extname(filename).toLowerCase())) {
+            return response.status(400).send('Only audio files are accepted.');
+        }
+
+        ensureFoldersExist(request.user.directories);
+        const filePath = path.join(request.user.directories.assets, category, filename);
+        if (fs.existsSync(filePath)) return response.status(409).send('A file with this name already exists.');
+
+        fs.copyFileSync(tempPath, filePath, fs.constants.COPYFILE_EXCL);
+        return response.send({ filename });
+    } catch (error) {
+        console.error(error);
+        return response.sendStatus(500);
+    } finally {
+        fs.rmSync(tempPath, { force: true });
+    }
 });
 
 /**
