@@ -2917,7 +2917,7 @@ function processReply(str) {
     str = str.normalize('NFD');
 
     // Strip out non-alphanumeric characters barring model syntax exceptions
-    str = str.replace(/[^a-zA-Z0-9.,:_(){}<>[\]/\-'|#]+/g, ' ');
+    str = str.replace(/[^a-zA-Z0-9.,:;_(){}<>[\]/\-'|#]+/g, ' ');
 
     str = str.replace(/\s+/g, ' '); // Collapse multiple whitespaces into one
     str = str.trim();
