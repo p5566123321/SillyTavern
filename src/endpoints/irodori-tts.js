@@ -53,6 +53,15 @@ router.get('/health', async (_request, response) => {
     }
 });
 
+router.get('/voices', async (_request, response) => {
+    try {
+        const res = await fetch(`${BASE_URL}/voices`, { signal: AbortSignal.timeout(5_000) });
+        response.status(res.status).type('application/json').send(await res.text());
+    } catch (error) {
+        response.status(503).json({ error: `TTS 服務連不上：${error.message}` });
+    }
+});
+
 router.get('/clip/:id', async (request, response) => {
     const id = String(request.params.id ?? '');
     if (!ID_RE.test(id)) return response.sendStatus(400);
